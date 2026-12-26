@@ -24,7 +24,7 @@ from typing import Optional
 import psutil
 import torch
 from codetiming import Timer
-from omegaconf import DictConfig, open_dict
+from omegaconf import DictConfig, OmegaConf, open_dict
 from tensordict import NonTensorData, TensorDict
 from torch.distributed.device_mesh import init_device_mesh
 
@@ -550,10 +550,18 @@ class ActorRolloutRefWorker(Worker, DistProfilerExtension):
                 )
                 self.config.ref.use_dynamic_bsz = self.config.ref.pop("log_prob_use_dynamic_bsz", False)
                 self.config.ref.ppo_max_token_len_per_gpu = self.config.ref.pop("log_prob_max_token_len_per_gpu", None)
+                # Optional reference checkpoint other than the actor's (e.g. a dense teacher for a per-token KL);
+                # it must read the actor's token ids, since it scores the actor's rollouts.
+                ref_model_path = self.config.ref.pop("model_path", None)
             ref_config: ActorConfig = omega_conf_to_dataclass(self.config.ref)
 
+            if ref_model_path is None:
+                ref_config.model_config = deepcopy(model_config)
+            else:
+                ref_model = OmegaConf.create(OmegaConf.to_container(self.config.model, resolve=True))
+                ref_model.path = ref_model_path
+                ref_config.model_config = omega_conf_to_dataclass(ref_model)
             # The ref model does not need to enable MTP; force it to false.
-            ref_config.model_config = deepcopy(model_config)
             ref_config.model_config.mtp = MtpConfig(enable=False)
 
             # Build the inner ref profiler config via the hydra path (same as the actor / SFT),
